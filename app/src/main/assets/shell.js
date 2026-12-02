@@ -7,6 +7,17 @@
   window.__appShell = true;
   window.isAndroidShell = true;
 
+  /* System-Haptik statt Web-Vibration (nur wenn die App sie freigeschaltet hat) */
+  try {
+    if (A.haptikAn && A.haptikAn()) {
+      navigator.vibrate = function (m) {
+        var arr = Array.isArray(m) ? m : [Number(m) || 0];
+        A.haptik(JSON.stringify(arr));
+        return true;
+      };
+    }
+  } catch (e) {}
+
   function b64(blob) {
     return new Promise(function (res, rej) {
       var r = new FileReader();
