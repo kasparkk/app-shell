@@ -19,7 +19,7 @@
       window.addEventListener = function (t, f, o) {
         if (t === 'deviceorientation' && gezaehlt.indexOf(f) < 0) {
           gezaehlt.push(f);
-          if (++lauscher === 1) A.sensor(true);
+          if (++lauscher === 1) window.__shellSensorSchalter(true);
         }
         return add.call(this, t, f, o);
       };
@@ -27,11 +27,12 @@
         var i = t === 'deviceorientation' ? gezaehlt.indexOf(f) : -1;
         if (i >= 0) {
           gezaehlt.splice(i, 1);
-          if (--lauscher === 0) A.sensor(false);
+          if (--lauscher === 0) window.__shellSensorSchalter(false);
         }
         return rem.call(this, t, f, o);
       };
-      window.__shellNeigung = function (beta, gamma) {
+      var zuletzt = -1, takt = null;
+      function senden(beta, gamma) {
         var e;
         try {
           e = new DeviceOrientationEvent('deviceorientation', { alpha: null, beta: beta, gamma: gamma, absolute: false });
@@ -39,8 +40,22 @@
           e = new Event('deviceorientation');
           e.beta = beta; e.gamma = gamma; e.alpha = null;
         }
-        e.__huelle = true;
         window.dispatchEvent(e);
+      }
+      function abfragen() {
+        try {
+          window.__shellSensorStatus = A.sensorStatus();
+          var t = String(A.neigung()).split(',');
+          var n = Number(t[2]);
+          if (n !== zuletzt && isFinite(Number(t[0]))) { zuletzt = n; senden(Number(t[0]), Number(t[1])); }
+        } catch (x) { window.__shellSensorStatus = 'JS-Fehler: ' + x; }
+      }
+      window.__shellNeigung = senden;
+      var altSensor = function (v) { A.sensor(v); };
+      window.__shellSensorSchalter = function (an) {
+        altSensor(an);
+        if (an && !takt) takt = setInterval(abfragen, 33);
+        if (!an && takt) { clearInterval(takt); takt = null; }
       };
       if (window.DeviceOrientationEvent) {
         window.DeviceOrientationEvent.requestPermission = function () { return Promise.resolve('granted'); };
