@@ -7,6 +7,47 @@
   window.__appShell = true;
   window.isAndroidShell = true;
 
+  /* Neigungssensor aus der Huelle: Lauscher auf "deviceorientation" werden
+     mitgezaehlt; solange einer haengt, liefert Kotlin die Werte ueber
+     __shellNeigung. requestPermission antwortet sofort "granted" - die
+     Huelle braucht keine Freigabe. */
+  try {
+    if (A.sensorAn && A.sensorAn()) {
+      var lauscher = 0;
+      var add = window.addEventListener, rem = window.removeEventListener;
+      var gezaehlt = [];
+      window.addEventListener = function (t, f, o) {
+        if (t === 'deviceorientation' && gezaehlt.indexOf(f) < 0) {
+          gezaehlt.push(f);
+          if (++lauscher === 1) A.sensor(true);
+        }
+        return add.call(this, t, f, o);
+      };
+      window.removeEventListener = function (t, f, o) {
+        var i = t === 'deviceorientation' ? gezaehlt.indexOf(f) : -1;
+        if (i >= 0) {
+          gezaehlt.splice(i, 1);
+          if (--lauscher === 0) A.sensor(false);
+        }
+        return rem.call(this, t, f, o);
+      };
+      window.__shellNeigung = function (beta, gamma) {
+        var e;
+        try {
+          e = new DeviceOrientationEvent('deviceorientation', { alpha: null, beta: beta, gamma: gamma, absolute: false });
+        } catch (x) {
+          e = new Event('deviceorientation');
+          e.beta = beta; e.gamma = gamma; e.alpha = null;
+        }
+        e.__huelle = true;
+        window.dispatchEvent(e);
+      };
+      if (window.DeviceOrientationEvent) {
+        window.DeviceOrientationEvent.requestPermission = function () { return Promise.resolve('granted'); };
+      }
+    }
+  } catch (e) {}
+
   /* System-Haptik statt Web-Vibration (nur wenn die App sie freigeschaltet hat) */
   try {
     if (A.haptikAn && A.haptikAn()) {

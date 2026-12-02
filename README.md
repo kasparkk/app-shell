@@ -26,7 +26,7 @@ Updates: neue APK über die alte installieren (fester Signierschlüssel `app/she
    }
    ```
    Optional: `themeColor`, `backgroundColor`, `iconBackground`, `icon` als Pfad/URL (dann `iconMaskable: true/false`).
-   Optional `"native": ["haptik", "standort"]`: System-Haptik für `navigator.vibrate` bzw. GPS für die Seite – nur diese App bekommt dann die Berechtigung (VIBRATE / Standort), die anderen APKs bleiben unverändert.
+   Optional `"native": ["haptik", "standort", "sensor"]`: System-Haptik für `navigator.vibrate`, GPS für die Seite, Neigungssensor aus der Hülle (`deviceorientation` ohne Chrome-Freigabe) – nur diese App bekommt dann die Berechtigung (VIBRATE / Standort), die anderen APKs bleiben unverändert.
    `internalHosts` sind weitere Hosts, die in der App bleiben sollen (z. B. `"*.supabase.co"`); alles andere öffnet im Browser.
 2. `<id>` in `.github/workflows/apk.yml` unter `matrix.app` eintragen.
 3. Push auf `main` baut alle APKs neu und ersetzt den Release `latest`.

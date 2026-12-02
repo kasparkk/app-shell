@@ -4,5 +4,5 @@
   "url": "https://verjngungsaufnahme.netlify.app/",
   "icon": "auto",
   "internalHosts": ["*.supabase.co"],
-  "native": ["haptik", "standort"]
+  "native": ["haptik", "standort", "sensor"]
 }

@@ -11,6 +11,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -95,6 +99,44 @@ class MainActivity : Activity() {
 
     private var pendingGeo: Pair<String?, GeolocationPermissions.Callback>? = null
 
+    // ---------- Neigungssensor nativ (nur Apps mit "sensor") ----------
+    /* Chrome verlangt fuer Bewegungssensoren inzwischen eine Freigabe, und
+       auch die Web-Ansicht lieferte auf manchen Handys nichts. Darum liest
+       die Huelle den Schwerkraftsensor selbst (braucht unter Android keine
+       Berechtigung) und reicht ihn als normales "deviceorientation"-
+       Ereignis an die Seite. beta wird aus dem Schwerkraftvektor gerechnet,
+       nicht aus getOrientation(): nur so geht er ueber 90 Grad hinaus
+       (Handy nach hinten gekippt, Blick zur Baumspitze). */
+    private var sensorZiel: WebView? = null
+    private var sensorLaeuft = false
+    private var letzterSensor = 0L
+    private val sensorHoerer = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            val jetzt = System.currentTimeMillis()
+            if (jetzt - letzterSensor < 33) return
+            letzterSensor = jetzt
+            val gx = e.values[0].toDouble(); val gy = e.values[1].toDouble(); val gz = e.values[2].toDouble()
+            val betrag = Math.sqrt(gx * gx + gy * gy + gz * gz)
+            if (betrag < 1e-3) return
+            val beta = Math.toDegrees(Math.atan2(gy, gz))
+            val gamma = Math.toDegrees(Math.asin((-gx / betrag).coerceIn(-1.0, 1.0)))
+            sensorZiel?.evaluateJavascript("window.__shellNeigung&&window.__shellNeigung($beta,$gamma)", null)
+        }
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+    }
+
+    private fun sensorAn(an: Boolean) {
+        val sm = getSystemService(SensorManager::class.java) ?: return
+        if (an && !sensorLaeuft) {
+            val s = sm.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+            sensorLaeuft = sm.registerListener(sensorHoerer, s, SensorManager.SENSOR_DELAY_GAME)
+        } else if (!an && sensorLaeuft) {
+            sm.unregisterListener(sensorHoerer)
+            sensorLaeuft = false
+        }
+    }
+    private var sensorGewuenscht = false
+
     // ---------- Aufbau ----------
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -151,11 +193,13 @@ class MainActivity : Activity() {
         super.onPause()
         CookieManager.getInstance().flush()
         webs.forEach { it.onPause() }
+        sensorAn(false)
     }
 
     override fun onResume() {
         super.onResume()
         webs.forEach { it.onResume() }
+        if (sensorGewuenscht) sensorAn(true)
     }
 
     override fun onDestroy() {
@@ -686,6 +730,21 @@ class MainActivity : Activity() {
         fun print(title: String) {
             if (!allowed()) return
             runOnUiThread { this@MainActivity.print(w, title) }
+        }
+
+        /** Fuer shell.js: liefert die Huelle den Neigungssensor selbst? */
+        @JavascriptInterface
+        fun sensorAn(): Boolean = cfg.kann("sensor")
+
+        /** Seite lauscht auf deviceorientation (an) bzw. nicht mehr (aus). */
+        @JavascriptInterface
+        fun sensor(an: Boolean) {
+            if (!cfg.kann("sensor") || !allowed()) return
+            h.post {
+                sensorGewuenscht = an
+                sensorZiel = if (an) w else null
+                this@MainActivity.sensorAn(an)
+            }
         }
 
         /** Fuer shell.js: ist die System-Haptik fuer diese App an? */
