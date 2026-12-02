@@ -117,14 +117,38 @@ class MainActivity : Activity() {
     @Volatile private var sensorBeta = Double.NaN
     @Volatile private var sensorGamma = Double.NaN
     @Volatile private var sensorFehler = ""
+    /* Dritte Fassung: Auf Ks Handy lief der Schwerkraftsensor an
+       (registerListener = true), lieferte aber nie einen Wert - der ist ein
+       "virtueller" Sensor, den Android aus Beschleunigung UND Gyroskop
+       rechnet; fehlt/schweigt das Gyroskop, kommt nichts. Darum jetzt der
+       rohe Beschleunigungssensor (immer echte Hardware), mit Tiefpass, damit
+       Zittern nicht durchschlaegt. Zusaetzlich der Schwerkraftsensor - wer
+       zuerst liefert, zaehlt; Status nennt beide Zaehler. */
+    @Volatile private var nBeschl = 0
+    @Volatile private var nSchwer = 0
+    private val glatt = DoubleArray(3)
+    private var glattStart = true
+    private fun neigungAus(gx: Double, gy: Double, gz: Double) {
+        val betrag = Math.sqrt(gx * gx + gy * gy + gz * gz)
+        if (betrag < 1e-3) return
+        sensorBeta = Math.toDegrees(Math.atan2(gy, gz))
+        sensorGamma = Math.toDegrees(Math.asin((-gx / betrag).coerceIn(-1.0, 1.0)))
+        sensorN++
+    }
     private val sensorHoerer = object : SensorEventListener {
         override fun onSensorChanged(e: SensorEvent) {
             val gx = e.values[0].toDouble(); val gy = e.values[1].toDouble(); val gz = e.values[2].toDouble()
-            val betrag = Math.sqrt(gx * gx + gy * gy + gz * gz)
-            if (betrag < 1e-3) return
-            sensorBeta = Math.toDegrees(Math.atan2(gy, gz))
-            sensorGamma = Math.toDegrees(Math.asin((-gx / betrag).coerceIn(-1.0, 1.0)))
-            sensorN++
+            if (e.sensor.type == Sensor.TYPE_GRAVITY) {
+                nSchwer++
+                neigungAus(gx, gy, gz)
+            } else {
+                nBeschl++
+                if (nSchwer > 0) return // echte Schwerkraft ist besser, wenn sie kommt
+                if (glattStart) { glatt[0] = gx; glatt[1] = gy; glatt[2] = gz; glattStart = false }
+                val a = 0.2
+                glatt[0] += a * (gx - glatt[0]); glatt[1] += a * (gy - glatt[1]); glatt[2] += a * (gz - glatt[2])
+                neigungAus(glatt[0], glatt[1], glatt[2])
+            }
         }
         override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     }
@@ -134,11 +158,17 @@ class MainActivity : Activity() {
             val sm = getSystemService(SensorManager::class.java)
             if (sm == null) { sensorFehler = "kein SensorManager"; return }
             if (an && !sensorLaeuft) {
-                val s = sm.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-                if (s == null) { sensorFehler = "kein Sensor"; return }
-                sensorTyp = if (s.type == Sensor.TYPE_GRAVITY) "Schwerkraft" else "Beschl."
-                sensorLaeuft = sm.registerListener(sensorHoerer, s, SensorManager.SENSOR_DELAY_GAME)
-                if (!sensorLaeuft) sensorFehler = "registerListener=false"
+                val beschl = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+                val schwer = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
+                val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+                sensorTyp = "B:" + (if (beschl != null) "ja" else "nein") + " S:" + (if (schwer != null) "ja" else "nein") +
+                    " Gyro:" + (if (gyro != null) "ja" else "nein")
+                glattStart = true
+                var ok = false
+                if (beschl != null) ok = sm.registerListener(sensorHoerer, beschl, SensorManager.SENSOR_DELAY_GAME) || ok
+                if (schwer != null) ok = sm.registerListener(sensorHoerer, schwer, SensorManager.SENSOR_DELAY_GAME) || ok
+                sensorLaeuft = ok
+                if (!ok) sensorFehler = "registerListener=false"
             } else if (!an && sensorLaeuft) {
                 sm.unregisterListener(sensorHoerer)
                 sensorLaeuft = false
@@ -147,6 +177,7 @@ class MainActivity : Activity() {
             sensorFehler = t.javaClass.simpleName + ": " + (t.message ?: "")
         }
     }
+
     @Volatile private var sensorGewuenscht = false
 
     // ---------- Aufbau ----------
@@ -767,7 +798,7 @@ class MainActivity : Activity() {
         /** Fuer die Diagnose: was passiert auf der Kotlin-Seite. */
         @JavascriptInterface
         fun sensorStatus(): String =
-            "gewuenscht=$sensorGewuenscht laeuft=$sensorLaeuft typ=$sensorTyp n=$sensorN" +
+            "gewuenscht=$sensorGewuenscht laeuft=$sensorLaeuft $sensorTyp n=$sensorN (B $nBeschl / S $nSchwer)" +
                 (if (sensorFehler.isNotEmpty()) " fehler=$sensorFehler" else "")
 
         /** Fuer shell.js: ist die System-Haptik fuer diese App an? */
