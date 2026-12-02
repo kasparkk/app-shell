@@ -107,35 +107,47 @@ class MainActivity : Activity() {
        Ereignis an die Seite. beta wird aus dem Schwerkraftvektor gerechnet,
        nicht aus getOrientation(): nur so geht er ueber 90 Grad hinaus
        (Handy nach hinten gekippt, Blick zur Baumspitze). */
-    private var sensorZiel: WebView? = null
-    private var sensorLaeuft = false
-    private var letzterSensor = 0L
+    /* Zweite Fassung (nach Test auf dem Handy: 0 Werte kamen an). Jetzt
+       ZIEHT die Seite die Werte (shell.js fragt alle 33 ms neigung() ab)
+       statt dass Kotlin per evaluateJavascript schiebt, und sensorStatus()
+       verraet, was auf der Kotlin-Seite passiert. */
+    @Volatile private var sensorLaeuft = false
+    @Volatile private var sensorTyp = "–"
+    @Volatile private var sensorN = 0
+    @Volatile private var sensorBeta = Double.NaN
+    @Volatile private var sensorGamma = Double.NaN
+    @Volatile private var sensorFehler = ""
     private val sensorHoerer = object : SensorEventListener {
         override fun onSensorChanged(e: SensorEvent) {
-            val jetzt = System.currentTimeMillis()
-            if (jetzt - letzterSensor < 33) return
-            letzterSensor = jetzt
             val gx = e.values[0].toDouble(); val gy = e.values[1].toDouble(); val gz = e.values[2].toDouble()
             val betrag = Math.sqrt(gx * gx + gy * gy + gz * gz)
             if (betrag < 1e-3) return
-            val beta = Math.toDegrees(Math.atan2(gy, gz))
-            val gamma = Math.toDegrees(Math.asin((-gx / betrag).coerceIn(-1.0, 1.0)))
-            sensorZiel?.evaluateJavascript("window.__shellNeigung&&window.__shellNeigung($beta,$gamma)", null)
+            sensorBeta = Math.toDegrees(Math.atan2(gy, gz))
+            sensorGamma = Math.toDegrees(Math.asin((-gx / betrag).coerceIn(-1.0, 1.0)))
+            sensorN++
         }
         override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     }
 
     private fun sensorAn(an: Boolean) {
-        val sm = getSystemService(SensorManager::class.java) ?: return
-        if (an && !sensorLaeuft) {
-            val s = sm.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
-            sensorLaeuft = sm.registerListener(sensorHoerer, s, SensorManager.SENSOR_DELAY_GAME)
-        } else if (!an && sensorLaeuft) {
-            sm.unregisterListener(sensorHoerer)
-            sensorLaeuft = false
+        try {
+            val sm = getSystemService(SensorManager::class.java)
+            if (sm == null) { sensorFehler = "kein SensorManager"; return }
+            if (an && !sensorLaeuft) {
+                val s = sm.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+                if (s == null) { sensorFehler = "kein Sensor"; return }
+                sensorTyp = if (s.type == Sensor.TYPE_GRAVITY) "Schwerkraft" else "Beschl."
+                sensorLaeuft = sm.registerListener(sensorHoerer, s, SensorManager.SENSOR_DELAY_GAME)
+                if (!sensorLaeuft) sensorFehler = "registerListener=false"
+            } else if (!an && sensorLaeuft) {
+                sm.unregisterListener(sensorHoerer)
+                sensorLaeuft = false
+            }
+        } catch (t: Throwable) {
+            sensorFehler = t.javaClass.simpleName + ": " + (t.message ?: "")
         }
     }
-    private var sensorGewuenscht = false
+    @Volatile private var sensorGewuenscht = false
 
     // ---------- Aufbau ----------
 
@@ -736,16 +748,27 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun sensorAn(): Boolean = cfg.kann("sensor")
 
-        /** Seite lauscht auf deviceorientation (an) bzw. nicht mehr (aus). */
+        /** Seite lauscht auf deviceorientation (an) bzw. nicht mehr (aus).
+            Ohne allowed(): Neigungswerte sind nicht vertraulich, und die
+            Rueckfrage an den UI-Thread war eine Fehlerquelle mehr. */
         @JavascriptInterface
         fun sensor(an: Boolean) {
-            if (!cfg.kann("sensor") || !allowed()) return
+            if (!cfg.kann("sensor")) return
             h.post {
                 sensorGewuenscht = an
-                sensorZiel = if (an) w else null
                 this@MainActivity.sensorAn(an)
             }
         }
+
+        /** Letzter Wert: "beta,gamma,anzahl" (anzahl steigt mit jedem Messwert). */
+        @JavascriptInterface
+        fun neigung(): String = "$sensorBeta,$sensorGamma,$sensorN"
+
+        /** Fuer die Diagnose: was passiert auf der Kotlin-Seite. */
+        @JavascriptInterface
+        fun sensorStatus(): String =
+            "gewuenscht=$sensorGewuenscht laeuft=$sensorLaeuft typ=$sensorTyp n=$sensorN" +
+                (if (sensorFehler.isNotEmpty()) " fehler=$sensorFehler" else "")
 
         /** Fuer shell.js: ist die System-Haptik fuer diese App an? */
         @JavascriptInterface
