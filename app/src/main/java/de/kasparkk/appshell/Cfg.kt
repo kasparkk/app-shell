@@ -12,7 +12,12 @@ class Cfg(
     private val hosts: List<String>,
     val theme: Int,
     val bg: Int,
+    /** Zusatzfunktionen, die nur einzelne Apps bekommen (apps/<app>.json "native"):
+        "haptik" = navigator.vibrate als System-Haptik, "standort" = GPS fuer die Seite. */
+    private val native: Set<String> = emptySet(),
 ) {
+    fun kann(f: String) = f in native
+
     fun isInternal(host: String?): Boolean {
         if (host.isNullOrEmpty()) return false
         val h = host.lowercase()
@@ -29,7 +34,9 @@ class Cfg(
             Uri.parse(url).host?.let { hosts.add(it.lowercase()) }
             j.optJSONArray("internalHosts")?.let { a -> for (i in 0 until a.length()) hosts.add(a.getString(i).lowercase()) }
             fun color(k: String, d: String) = try { Color.parseColor(j.optString(k, d)) } catch (_: Exception) { Color.parseColor(d) }
-            return Cfg(j.optString("name", "App"), url, hosts, color("themeColor", "#2f5e3e"), color("backgroundColor", "#ffffff"))
+            val nat = HashSet<String>()
+            j.optJSONArray("native")?.let { a -> for (i in 0 until a.length()) nat.add(a.getString(i)) }
+            return Cfg(j.optString("name", "App"), url, hosts, color("themeColor", "#2f5e3e"), color("backgroundColor", "#ffffff"), nat)
         }
     }
 }

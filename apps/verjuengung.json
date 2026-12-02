@@ -1,0 +1,8 @@
+{
+  "name": "Verjüngung",
+  "package": "de.kasparkk.verjuengung",
+  "url": "https://verjngungsaufnahme.netlify.app/",
+  "icon": "auto",
+  "internalHosts": ["*.supabase.co"],
+  "native": ["haptik", "standort", "sensor"]
+}

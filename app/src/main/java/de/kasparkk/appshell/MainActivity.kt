@@ -11,6 +11,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -28,6 +32,7 @@ import android.provider.MediaStore
 import android.util.Base64
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -89,7 +94,48 @@ class MainActivity : Activity() {
         const val REQ_FILE = 1
         const val REQ_CAM_FILE = 2
         const val REQ_MEDIA = 3
+        const val REQ_STANDORT = 4
     }
+
+    private var pendingGeo: Pair<String?, GeolocationPermissions.Callback>? = null
+
+    // ---------- Neigungssensor nativ (nur Apps mit "sensor") ----------
+    /* Chrome verlangt fuer Bewegungssensoren inzwischen eine Freigabe, und
+       auch die Web-Ansicht lieferte auf manchen Handys nichts. Darum liest
+       die Huelle den Schwerkraftsensor selbst (braucht unter Android keine
+       Berechtigung) und reicht ihn als normales "deviceorientation"-
+       Ereignis an die Seite. beta wird aus dem Schwerkraftvektor gerechnet,
+       nicht aus getOrientation(): nur so geht er ueber 90 Grad hinaus
+       (Handy nach hinten gekippt, Blick zur Baumspitze). */
+    private var sensorZiel: WebView? = null
+    private var sensorLaeuft = false
+    private var letzterSensor = 0L
+    private val sensorHoerer = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            val jetzt = System.currentTimeMillis()
+            if (jetzt - letzterSensor < 33) return
+            letzterSensor = jetzt
+            val gx = e.values[0].toDouble(); val gy = e.values[1].toDouble(); val gz = e.values[2].toDouble()
+            val betrag = Math.sqrt(gx * gx + gy * gy + gz * gz)
+            if (betrag < 1e-3) return
+            val beta = Math.toDegrees(Math.atan2(gy, gz))
+            val gamma = Math.toDegrees(Math.asin((-gx / betrag).coerceIn(-1.0, 1.0)))
+            sensorZiel?.evaluateJavascript("window.__shellNeigung&&window.__shellNeigung($beta,$gamma)", null)
+        }
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+    }
+
+    private fun sensorAn(an: Boolean) {
+        val sm = getSystemService(SensorManager::class.java) ?: return
+        if (an && !sensorLaeuft) {
+            val s = sm.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+            sensorLaeuft = sm.registerListener(sensorHoerer, s, SensorManager.SENSOR_DELAY_GAME)
+        } else if (!an && sensorLaeuft) {
+            sm.unregisterListener(sensorHoerer)
+            sensorLaeuft = false
+        }
+    }
+    private var sensorGewuenscht = false
 
     // ---------- Aufbau ----------
 
@@ -147,11 +193,13 @@ class MainActivity : Activity() {
         super.onPause()
         CookieManager.getInstance().flush()
         webs.forEach { it.onPause() }
+        sensorAn(false)
     }
 
     override fun onResume() {
         super.onResume()
         webs.forEach { it.onResume() }
+        if (sensorGewuenscht) sensorAn(true)
     }
 
     override fun onDestroy() {
@@ -246,6 +294,7 @@ class MainActivity : Activity() {
         with(w.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
+            if (cfg.kann("standort")) setGeolocationEnabled(true)
             @Suppress("DEPRECATION")
             databaseEnabled = true
             mediaPlaybackRequiresUserGesture = false
@@ -394,7 +443,14 @@ class MainActivity : Activity() {
         }
 
         override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback) {
-            callback.invoke(origin, false, false)
+            val host = try { Uri.parse(origin ?: "").host } catch (_: Exception) { null }
+            if (!cfg.kann("standort") || !cfg.isInternal(host)) { callback.invoke(origin, false, false); return }
+            if (has(Manifest.permission.ACCESS_FINE_LOCATION) || has(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                callback.invoke(origin, true, false)
+            } else {
+                pendingGeo = origin to callback
+                requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ_STANDORT)
+            }
         }
     }
 
@@ -418,6 +474,11 @@ class MainActivity : Activity() {
                         (it == PermissionRequest.RESOURCE_AUDIO_CAPTURE && has(Manifest.permission.RECORD_AUDIO))
                 }
                 if (ok.isEmpty()) r.deny() else r.grant(ok.toTypedArray())
+            }
+            REQ_STANDORT -> {
+                val (origin, cb) = pendingGeo ?: return
+                pendingGeo = null
+                cb.invoke(origin, has(Manifest.permission.ACCESS_FINE_LOCATION) || has(Manifest.permission.ACCESS_COARSE_LOCATION), false)
             }
         }
     }
@@ -669,6 +730,45 @@ class MainActivity : Activity() {
         fun print(title: String) {
             if (!allowed()) return
             runOnUiThread { this@MainActivity.print(w, title) }
+        }
+
+        /** Fuer shell.js: liefert die Huelle den Neigungssensor selbst? */
+        @JavascriptInterface
+        fun sensorAn(): Boolean = cfg.kann("sensor")
+
+        /** Seite lauscht auf deviceorientation (an) bzw. nicht mehr (aus). */
+        @JavascriptInterface
+        fun sensor(an: Boolean) {
+            if (!cfg.kann("sensor") || !allowed()) return
+            h.post {
+                sensorGewuenscht = an
+                sensorZiel = if (an) w else null
+                this@MainActivity.sensorAn(an)
+            }
+        }
+
+        /** Fuer shell.js: ist die System-Haptik fuer diese App an? */
+        @JavascriptInterface
+        fun haptikAn(): Boolean = cfg.kann("haptik")
+
+        /** navigator.vibrate(muster) als System-Haptik - dieselbe, die man beim
+            langen Druecken spuert. Manche Handys (z. B. CMF Phone) lassen die
+            Web-Vibration nicht durch, die System-Haptik aber schon. Je
+            "an"-Abschnitt des Musters ein Impuls. */
+        @JavascriptInterface
+        fun haptik(json: String) {
+            if (!cfg.kann("haptik") || !allowed()) return
+            val muster = try {
+                val a = org.json.JSONArray(json); IntArray(a.length()) { a.optInt(it) }
+            } catch (_: Exception) { intArrayOf(json.toIntOrNull() ?: 0) }
+            var zeit = 0L
+            muster.forEachIndexed { i, ms ->
+                if (i % 2 == 0 && ms > 0) {
+                    val art = if (ms >= 50) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.KEYBOARD_TAP
+                    h.postDelayed({ w.performHapticFeedback(art) }, zeit)
+                }
+                zeit += ms.toLong()
+            }
         }
 
         @JavascriptInterface

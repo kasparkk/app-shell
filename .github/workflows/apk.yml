@@ -2,14 +2,14 @@ name: APKs bauen
 
 on:
   push:
-    branches: [main]
+    branches: [main, "test-*", "verjuengung-*"]
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: apk
+  group: apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [zeiterfassung, wildverkauf, jahrringzaehler]
+        app: [zeiterfassung, wildverkauf, jahrringzaehler, verjuengung]
     steps:
       - uses: actions/checkout@v4
 
@@ -83,8 +83,11 @@ jobs:
         run: |
           ls -la apks
           [ -n "$(ls apks/*.apk 2>/dev/null)" ] || { echo "keine APKs"; exit 1; }
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest apks/*.apk \
-            --title "Apps (Build ${{ github.run_number }})" \
-            --notes "Build ${{ github.run_number }} aus ${{ github.sha }}. Fehlt eine APK, ist ihr Build fehlgeschlagen (Branch ci-log-<app>)." \
+          # main -> Release "latest" (die Links im README). Andere Branches ->
+          # Vorab-Release "test" zum Ausprobieren, "latest" bleibt unberuehrt.
+          if [ "${{ github.ref_name }}" = "main" ]; then TAG=latest; VORAB=""; else TAG=test; VORAB="--prerelease"; fi
+          gh release delete $TAG --yes --cleanup-tag || true
+          gh release create $TAG apks/*.apk $VORAB \
+            --title "Apps (Build ${{ github.run_number }}, ${{ github.ref_name }})" \
+            --notes "Build ${{ github.run_number }} aus ${{ github.sha }} (${{ github.ref_name }}). Fehlt eine APK, ist ihr Build fehlgeschlagen (Branch ci-log-<app>)." \
             --target ${{ github.sha }}

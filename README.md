@@ -9,6 +9,7 @@ Android-Hülle für meine Web-Apps. Jede App lädt ihre Live-URL (Netlify), Web-
 | Zeiterfassung & Rechnungen | [zeiterfassung.apk](https://github.com/kasparkk/app-shell/releases/latest/download/zeiterfassung.apk) |
 | Wildverkauf | [wildverkauf.apk](https://github.com/kasparkk/app-shell/releases/latest/download/wildverkauf.apk) |
 | Jahrringzähler | [jahrringzaehler.apk](https://github.com/kasparkk/app-shell/releases/latest/download/jahrringzaehler.apk) |
+| Verjüngung | [verjuengung.apk](https://github.com/kasparkk/app-shell/releases/latest/download/verjuengung.apk) |
 
 Updates: neue APK über die alte installieren (fester Signierschlüssel `app/shell.keystore`, Daten bleiben erhalten).
 
@@ -25,6 +26,7 @@ Updates: neue APK über die alte installieren (fester Signierschlüssel `app/she
    }
    ```
    Optional: `themeColor`, `backgroundColor`, `iconBackground`, `icon` als Pfad/URL (dann `iconMaskable: true/false`).
+   Optional `"native": ["haptik", "standort", "sensor"]`: System-Haptik für `navigator.vibrate`, GPS für die Seite, Neigungssensor aus der Hülle (`deviceorientation` ohne Chrome-Freigabe) – nur diese App bekommt dann die Berechtigung (VIBRATE / Standort), die anderen APKs bleiben unverändert.
    `internalHosts` sind weitere Hosts, die in der App bleiben sollen (z. B. `"*.supabase.co"`); alles andere öffnet im Browser.
 2. `<id>` in `.github/workflows/apk.yml` unter `matrix.app` eintragen.
 3. Push auf `main` baut alle APKs neu und ersetzt den Release `latest`.

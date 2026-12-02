@@ -258,7 +258,25 @@ def main(app_id):
     os.makedirs(assets, exist_ok=True)
     with open(os.path.join(assets, "config.json"), "w", encoding="utf-8") as f:
         json.dump({"name": name, "url": url, "internalHosts": cfg.get("internalHosts", []),
-                   "themeColor": theme, "backgroundColor": bg}, f, ensure_ascii=False, indent=2)
+                   "themeColor": theme, "backgroundColor": bg, "native": cfg.get("native", [])},
+                  f, ensure_ascii=False, indent=2)
+
+    # Berechtigungen nur fuer Apps, die die Zusatzfunktion wirklich nutzen -
+    # die anderen APKs bleiben genau wie vorher.
+    extra = []
+    if "haptik" in cfg.get("native", []):
+        extra.append("android.permission.VIBRATE")
+    if "standort" in cfg.get("native", []):
+        extra += ["android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION"]
+    if extra:
+        mpath = os.path.join(APP, "src", "main", "AndroidManifest.xml")
+        with open(mpath, encoding="utf-8") as f:
+            man = f.read()
+        zeilen = "".join(f'    <uses-permission android:name="{x}" />\n' for x in extra if x not in man)
+        anker = '    <uses-feature'
+        man = man.replace(anker, zeilen + "\n" + anker, 1)
+        with open(mpath, "w", encoding="utf-8") as f:
+            f.write(man)
 
     with open(os.path.join(APP, "generated.properties"), "w", encoding="utf-8") as f:
         f.write("package=%s\n" % cfg["package"])
